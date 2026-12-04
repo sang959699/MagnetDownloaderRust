@@ -14,7 +14,6 @@ const RUN_INTERVAL: Duration = Duration::from_secs(15 * 60);
 const POLL_INTERVAL: Duration = Duration::from_secs(10);
 /// Default container directory used when the configured Windows path maps to
 /// nothing. Bind mount the download root here in the container.
-const DEFAULT_CONTAINER_DIR: &str = "/data/downloads/AnimeDL";
 
 #[tokio::main]
 async fn main() {
@@ -231,13 +230,10 @@ async fn download_magnet(store: &store::Store, config: &Config) -> Result<(), Bo
 
 /// Build the aria2 `dir` option for a matched rule.
 ///
-/// Two distinct flows, matching the original C# tool's intent:
-///  1. A rule with NO `DownloadPathDelimiter` (no subfolder): we return `None`
-///     so NO `dir` option is sent to aria2. aria2 then falls back to its own
-///     `dir=/data/AnimeDL` from aria2.conf (the container download root).
-///  2. A rule WITH a `DownloadPathDelimiter` (animename subfolder): we return
-///     `DownloadPathPrefix + animename`, translated to the container path, so
-///     aria2 downloads to that subfolder under the download root.
+/// A rule with no DownloadPathDelimiter sends no `dir`, leaving aria2 to use
+/// its configured directory. A rule with a subfolder sends DownloadPathPrefix
+/// plus that subfolder. An explicit PathMapping converts it for container aria2;
+/// without a mapping, the stored Windows path is preserved for native aria2.
 fn compute_dir(config: &Config, rule_path: Option<&str>) -> Option<String> {
     let sub = rule_path.map(|s| s.trim_matches(['\\', '/']).to_string());
     match sub {
@@ -252,14 +248,12 @@ fn compute_dir(config: &Config, rule_path: Option<&str>) -> Option<String> {
     }
 }
 
-/// Translate a stored Windows path into a container path for aria2.
+/// Translate a stored Windows path using an explicit PathMapping, if present.
 fn translate_dir(stored: &Option<String>, config: &Config) -> Option<String> {
     match stored {
-        Some(p) if !p.trim().is_empty() => Some(pathmap::translate_download_path(
-            p,
-            &config.path_mapping,
-            DEFAULT_CONTAINER_DIR,
-        )),
+        Some(p) if !p.trim().is_empty() => {
+            Some(pathmap::translate_download_path(p, &config.path_mapping))
+        }
         _ => None,
     }
 }

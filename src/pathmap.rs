@@ -1,23 +1,12 @@
 use std::collections::HashMap;
 
-/// Translate a Windows download path (as stored in Config.json) into a
-/// container path suitable for aria2's `dir` option.
-///
-/// The JSON files keep Windows paths because the external web app (cont5) and
-/// SMB both operate on the real Windows filesystem. When running inside a
-/// Docker container on the same Windows host, those paths are bind-mounted at
-/// a container path (e.g. `D:\[HttpSharing]` -> `/data/downloads`). This
-/// module rewrites the prefix before the path is sent to aria2.
-pub fn translate_download_path(
-    raw: &str,
-    path_mapping: &HashMap<String, String>,
-    default_container_dir: &str,
-) -> String {
+/// Translate a stored Windows path when an explicit container mapping matches.
+/// Without a matching mapping, preserve the original path for native aria2.
+pub fn translate_download_path(raw: &str, path_mapping: &HashMap<String, String>) -> String {
     let normalized = raw.replace('\\', "/");
 
     // Longest-prefix match first so more specific mappings win.
-    let mut candidates: Vec<(&String, &String)> =
-        path_mapping.iter().collect();
+    let mut candidates: Vec<(&String, &String)> = path_mapping.iter().collect();
     candidates.sort_by_key(|(k, _)| std::cmp::Reverse(k.len()));
 
     for (win, container) in candidates {
@@ -35,21 +24,12 @@ pub fn translate_download_path(
         }
     }
 
-    // No mapping matched. If the path looks like the default download root,
-    // fall back to the default container dir. Otherwise return the normalized
-    // path as-is (best effort; the user is responsible for making it valid in
-    // the container).
-    if normalized.trim() == "D:/[HttpSharing]/AnimeDL"
-        || normalized.trim() == "D:/[HttpSharing]/AnimeDL/"
-    {
-        default_container_dir.to_string()
-    } else {
-        normalized
-    }
+    // Without an explicit mapping, aria2 is expected to understand the stored
+    // path directly (for example, Windows-native aria2 receiving D:\Downloads).
+    raw.to_string()
 }
 
-/// Case-insensitive check that `path` starts with `prefix` at a component
-/// boundary (so `D:\Http` does not match `D:\[HttpSharing]`).
+/// Case-insensitive check that path starts with prefix at a component boundary.
 fn matches_prefix(path: &str, prefix: &str) -> bool {
     if prefix.is_empty() {
         return true;
@@ -65,8 +45,7 @@ fn matches_prefix(path: &str, prefix: &str) -> bool {
     if path.len() == prefix.len() {
         return true;
     }
-    // The character after the prefix must be a path separator (/) to avoid
-    // partial-component matches.
+    // The character after the prefix must be a path separator.
     matches!(path.as_bytes().get(prefix.len()), Some(b'/'))
 }
 
@@ -86,17 +65,15 @@ mod tests {
         let out = translate_download_path(
             "D:\\[HttpSharing]\\Anime\\Foo",
             &mapping(),
-            "/data/downloads/AnimeDL",
         );
         assert_eq!(out, "/data/downloads/Anime/Foo");
     }
 
     #[test]
-    fn default_root_maps_to_default_dir() {
+    fn default_root_maps_to_dir() {
         let out = translate_download_path(
             "D:\\[HttpSharing]\\AnimeDL",
             &mapping(),
-            "/data/downloads/AnimeDL",
         );
         assert_eq!(out, "/data/downloads/AnimeDL");
     }
@@ -106,7 +83,6 @@ mod tests {
         let out = translate_download_path(
             "D:\\[HttpSharing]\\AnimeDL",
             &mapping(),
-            "/data/downloads/AnimeDL",
         );
         assert_eq!(out, "/data/downloads/AnimeDL");
     }
@@ -114,11 +90,8 @@ mod tests {
     #[test]
     fn no_mapping_passthrough() {
         let empty = HashMap::new();
-        let out = translate_download_path(
-            "D:\\[HttpSharing]\\Anime",
-            &empty,
-            "/data/downloads/AnimeDL",
-        );
-        assert_eq!(out, "D:/[HttpSharing]/Anime");
+        let raw = r"D:\[HttpSharing]\Anime";
+        let out = translate_download_path(raw, &empty);
+        assert_eq!(out, raw);
     }
 }

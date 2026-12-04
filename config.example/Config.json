@@ -1,5 +1,5 @@
 {
-  "AriaJsonRpcUrl": "http://aria2:80/jsonrpc",
+  "AriaJsonRpcUrl": "http://host.docker.internal:6801/jsonrpc",
   "AriaJsonRpcToken": "REPLACE_WITH_YOUR_SECRET",
   "RunImmediately": false,
   "RssUrl": [
@@ -8,8 +8,5 @@
   "DownloadPathPrefix": "D:\\[HttpSharing]\\",
   "DownloadPathDelimiter": "|||",
   "LatestSuccessfulRunDt": null,
-  "SearchAll": false,
-  "PathMapping": {
-    "D:\\[HttpSharing]": "/data"
-  }
+  "SearchAll": false
 }
