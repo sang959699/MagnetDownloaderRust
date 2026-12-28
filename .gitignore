@@ -1,4 +1,2 @@
 /target
 Config/
-# Local secrets; copy .env.example to .env and fill in real values. Never commit .env.
-.env
