@@ -1,0 +1,58 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Run tests
+        run: cargo test --release --locked --target x86_64-pc-windows-msvc
+
+      - name: Build release executable
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+
+      - name: Copy executable to release folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/MagnetDownloadRust.exe dist/MagnetDownloadRust.exe
+          Get-Item dist/MagnetDownloadRust.exe | Select-Object Name, Length
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          $cargo = Get-Content Cargo.toml -Raw
+          if ($cargo -notmatch '(?m)^version\s*=\s*"(\d+\.\d+)\.\d+"') {
+            throw 'Could not read major.minor version from Cargo.toml'
+          }
+          $tag = "v$($Matches[1]).$env:RUN_NUMBER"
+          gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag dist/MagnetDownloadRust.exe --repo $env:GITHUB_REPOSITORY --clobber
+          } else {
+            gh release create $tag dist/MagnetDownloadRust.exe --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "MagnetDownloaderRust $tag" --generate-notes
+          }
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to publish release $tag"
+          }
+          Write-Output "Published release $tag with dist/MagnetDownloadRust.exe"
