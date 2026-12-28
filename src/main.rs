@@ -1,31 +1,56 @@
 mod aria2;
 mod models;
-mod pathmap;
 mod store;
 
 use aria2::Aria2Client;
 use models::{Config, DownloadedFile, FailedDownloadedFile};
 use regex::Regex;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Interval between runs, matching the C# `15` minute schedule.
 const RUN_INTERVAL: Duration = Duration::from_secs(15 * 60);
 /// How long to sleep between checking whether it is time to run.
 const POLL_INTERVAL: Duration = Duration::from_secs(10);
-/// Default container directory used when the configured Windows path maps to
-/// nothing. Bind mount the download root here in the container.
 
 #[tokio::main]
 async fn main() {
-    // Config directory can be overridden; default matches the C# layout.
-    let config_dir = std::env::var("CONFIG_DIR").unwrap_or_else(|_| "Config".to_string());
+    // Config files live in a `Config` folder next to the exe by default, so
+    // the exe works no matter which working directory starts it.
+    let config_dir = resolve_config_dir();
     let store = store::Store::new(&config_dir);
     if let Err(e) = store.init() {
-        eprintln!("[fatal] cannot initialise config dir '{}': {}", config_dir, e);
+        eprintln!(
+            "[fatal] cannot initialise config dir '{}': {}",
+            config_dir.display(),
+            e
+        );
         std::process::exit(1);
     }
+    log(&format!("Config dir: {}", config_dir.display()));
 
     process_loop(&store).await;
+}
+
+/// Resolve the config folder: `CONFIG_DIR` when set, otherwise `Config` next to
+/// the running executable.
+fn resolve_config_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("CONFIG_DIR") {
+        if !dir.trim().is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
+    match std::env::current_exe() {
+        Ok(exe) => default_config_dir(&exe),
+        Err(_) => PathBuf::from("Config"),
+    }
+}
+
+fn default_config_dir(exe_path: &Path) -> PathBuf {
+    match exe_path.parent() {
+        Some(dir) => dir.join("Config"),
+        None => PathBuf::from("Config"),
+    }
 }
 
 async fn process_loop(store: &store::Store) {
@@ -196,8 +221,11 @@ async fn download_magnet(store: &store::Store, config: &Config) -> Result<(), Bo
         if downloaded_once_keys.contains(&normalize_key(&item.file_name)) {
             continue;
         }
-        let dir = translate_dir(&item.download_path, config);
-        let ok = client.add_uri(&item.magnet_link, dir.as_deref()).await;
+        let dir = item
+            .download_path
+            .as_deref()
+            .filter(|p| !p.trim().is_empty());
+        let ok = client.add_uri(&item.magnet_link, dir).await;
         match ok {
             Ok(_) => {
                 let _ = store.remove_failed(&item.file_name);
@@ -232,8 +260,7 @@ async fn download_magnet(store: &store::Store, config: &Config) -> Result<(), Bo
 ///
 /// A rule with no DownloadPathDelimiter sends no `dir`, leaving aria2 to use
 /// its configured directory. A rule with a subfolder sends DownloadPathPrefix
-/// plus that subfolder. An explicit PathMapping converts it for container aria2;
-/// without a mapping, the stored Windows path is preserved for native aria2.
+/// plus that subfolder as a Windows path.
 fn compute_dir(config: &Config, rule_path: Option<&str>) -> Option<String> {
     let sub = rule_path.map(|s| s.trim_matches(['\\', '/']).to_string());
     match sub {
@@ -241,19 +268,9 @@ fn compute_dir(config: &Config, rule_path: Option<&str>) -> Option<String> {
             let prefix = config
                 .effective_prefix()
                 .trim_end_matches(['\\', '/']);
-            translate_dir(&Some(format!("{}\\{}", prefix, sub)), config)
+            Some(format!("{}\\{}", prefix, sub))
         }
         // No delimiter subfolder: do not send a dir; let aria2.conf `dir=` rule.
-        _ => None,
-    }
-}
-
-/// Translate a stored Windows path using an explicit PathMapping, if present.
-fn translate_dir(stored: &Option<String>, config: &Config) -> Option<String> {
-    match stored {
-        Some(p) if !p.trim().is_empty() => {
-            Some(pathmap::translate_download_path(p, &config.path_mapping))
-        }
         _ => None,
     }
 }
@@ -415,8 +432,7 @@ pub(crate) fn same_item(a: &str, b: &str) -> bool {
 }
 
 fn chrono_now() -> chrono::DateTime<chrono::FixedOffset> {
-    // Fixed UTC+8 (no DST) so timestamps match the user's other apps. The
-    // container runs in UTC, so we can't rely on the system local timezone.
+    // Fixed UTC+8 (no DST) so timestamps match the user's other apps.
     let offset_utc8 = chrono::FixedOffset::east_opt(8 * 3600)
         .expect("valid fixed offset UTC+8");
     chrono::Utc::now().with_timezone(&offset_utc8)
@@ -428,4 +444,44 @@ fn format_dt(t: chrono::DateTime<chrono::FixedOffset>) -> String {
 
 fn log(msg: &str) {
     println!("{} {}", format_dt(chrono_now()), msg);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_dir_is_next_to_exe() {
+        let exe = Path::new("install").join("MagnetDownloadRust.exe");
+        assert_eq!(default_config_dir(&exe), Path::new("install").join("Config"));
+    }
+
+    #[test]
+    fn rule_without_subfolder_sends_no_dir() {
+        let config = Config::default();
+        assert_eq!(compute_dir(&config, None), None);
+        assert_eq!(compute_dir(&config, Some("")), None);
+        assert_eq!(compute_dir(&config, Some("\\/")), None);
+    }
+
+    #[test]
+    fn rule_with_subfolder_uses_prefix() {
+        let config = Config {
+            download_path_prefix: Some("D:\\Downloads\\".to_string()),
+            ..Config::default()
+        };
+        assert_eq!(
+            compute_dir(&config, Some("Anime\\Show")),
+            Some("D:\\Downloads\\Anime\\Show".to_string())
+        );
+    }
+
+    #[test]
+    fn rule_with_subfolder_uses_default_prefix() {
+        let config = Config::default();
+        assert_eq!(
+            compute_dir(&config, Some("Show")),
+            Some("D:\\[HttpSharing]\\AnimeDL\\Show".to_string())
+        );
+    }
 }

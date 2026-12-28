@@ -1,5 +1,5 @@
 {
-  "AriaJsonRpcUrl": "http://host.docker.internal:6801/jsonrpc",
+  "AriaJsonRpcUrl": "http://127.0.0.1:6801/jsonrpc",
   "AriaJsonRpcToken": "REPLACE_WITH_YOUR_SECRET",
   "RunImmediately": false,
   "RssUrl": [

@@ -12,32 +12,52 @@ Behaviour is a faithful port of the original:
 - Records failed aria2.addUri calls and retries them on later runs.
 - Saves LatestSuccessfulRunDt only when at least one RSS URL was reached.
 
+## Download and run on Windows
+
+Download `MagnetDownloadRust.exe` from
+[Releases](https://github.com/sang959699/MagnetDownloaderRust/releases) and put it
+next to your `Config` folder:
+
+~~~text
+D:\MagnetDownloader\
+├── MagnetDownloadRust.exe
+└── Config\
+    ├── Config.json
+    ├── DownloadedFile.json
+    ├── FailedDownloadedFile.json
+    └── VideoRegex.json
+~~~
+
+Double-click the exe or start it from Task Scheduler. It reads and writes the
+`Config` folder next to the exe regardless of the working directory, so it can
+be launched from anywhere. On first run it creates the `Config` folder and any
+missing JSON files (`Config.json` gets default values). Set `CONFIG_DIR` only
+if you want to use a different config folder.
+
+The exe is a self-contained 64-bit Windows build (static C runtime); no
+Docker, Rust toolchain, or extra DLLs are needed.
+
 ## JSON files
 
 The production Config.json, DownloadedFile.json, FailedDownloadedFile.json, and
-VideoRegex.json formats are unchanged. Config.json also supports an optional
-PathMapping for deployments where aria2 runs in a container.
+VideoRegex.json formats are unchanged. PathMapping is no longer used; a leftover
+`PathMapping` key in an old Config.json is ignored.
 
 Download paths in Config.json are Windows paths, such as
-D:\\[HttpSharing]\\Anime. With Windows-native aria2, leave PathMapping out so the
-original Windows path is passed through. PathMapping is only needed when aria2
-expects a container path.
+`D:\\[HttpSharing]\\Anime`, passed directly to aria2 as the `dir` option. A regex
+rule with a `|||` subfolder sends `DownloadPathPrefix` plus that subfolder; a
+rule without one sends no `dir`, so aria2 uses the `dir=` from its own config.
 
-## Docker Desktop on Windows
+Set `AriaJsonRpcUrl` to your aria2 JSON-RPC endpoint. For aria2 running natively
+on the same Windows machine:
 
-This Compose project runs only MagnetDownloader. Run aria2 natively on Windows.
-The sample Config.json points to:
-
-~~~text
-http://host.docker.internal:6801/jsonrpc
+~~~json
+"AriaJsonRpcUrl": "http://127.0.0.1:6801/jsonrpc",
+"AriaJsonRpcToken": "<same value as rpc-secret in aria2.conf>"
 ~~~
 
-Docker Desktop resolves host.docker.internal to the Windows host from inside
-the MagnetDownloader container. Port 6801 matches the existing IIS upstream
-port; the public IIS endpoint can continue using port 6800.
-
-Configure native aria2 to listen on port 6801 and accept the Docker Desktop
-connection. Its configuration should include:
+If your Config.json came from the Docker setup, change `host.docker.internal`
+in `AriaJsonRpcUrl` to `127.0.0.1`. Example aria2 settings on Windows:
 
 ~~~ini
 enable-rpc=true
@@ -47,31 +67,23 @@ rpc-secret=YOUR_SECRET
 dir=D:\[HttpSharing]\AnimeDL
 ~~~
 
-Set AriaJsonRpcToken in Config.json to the same secret. Allow the connection to
-TCP port 6801 through Windows Firewall if needed. Keep PathMapping absent so
-aria2 receives Windows paths rather than container paths.
+Allow TCP port 6801 through Windows Firewall if needed.
 
-Only the config directory is mounted into MagnetDownloader; the Windows aria2
-process accesses the download directory directly.
+## GitHub Actions
 
-If the old Compose-managed aria2 container is still running, stop it first:
+Every push to `main` runs the tests, builds the release exe, and publishes a
+new [GitHub Release](https://github.com/sang959699/MagnetDownloaderRust/releases)
+tagged `v<major>.<minor>.<run_number>` (currently `v0.1.<run_number>`) with
+`MagnetDownloadRust.exe` attached. Pull requests run the same tests and build
+without publishing a release.
 
-~~~powershell
-docker stop aria2
-~~~
-
-Then rebuild and start MagnetDownloader:
+## Building locally
 
 ~~~powershell
-docker compose up -d --build
-~~~
-
-## Building and running locally
-
-~~~bash
+cargo test --release
 cargo build --release
-CONFIG_DIR=/path/to/Config ./target/release/magnetdownloader
 ~~~
 
-The Dockerfile produces a static scratch-based image. CONFIG_DIR defaults to
-/app/config in the container.
+The output is `target\release\MagnetDownloadRust.exe`. `.cargo/config.toml`
+enables the static C runtime for 64-bit MSVC builds. `config.example` contains
+sample JSON files.
