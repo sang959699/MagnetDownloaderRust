@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 /// Mirror of the C# `Config` class. All field names and semantics match the
 /// existing production Config.json so existing files can be reused as-is.
@@ -15,10 +14,6 @@ pub struct Config {
     pub download_path_delimiter: String,
     pub latest_successful_run_dt: Option<String>,
     pub search_all: bool,
-    /// Added for Docker: maps Windows download roots to container paths.
-    /// E.g. { "D:\\[HttpSharing]": "/data/downloads" }
-    #[serde(rename = "PathMapping")]
-    pub path_mapping: HashMap<String, String>,
 }
 
 impl Default for Config {
@@ -32,7 +27,6 @@ impl Default for Config {
             download_path_delimiter: "|||".to_string(),
             latest_successful_run_dt: None,
             search_all: false,
-            path_mapping: HashMap::new(),
         }
     }
 }
@@ -133,4 +127,18 @@ pub struct AriaAddUri<'a> {
     pub method: &'a str,
     pub id: &'a str,
     pub params: Vec<serde_json::Value>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Config;
+
+    #[test]
+    fn legacy_path_mapping_key_is_ignored() {
+        let cfg: Config = serde_json::from_str(
+            r#"{"AriaJsonRpcUrl":"http://127.0.0.1:6801/jsonrpc","PathMapping":{"D:\\[HttpSharing]":"/data"}}"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.aria_json_rpc_url, "http://127.0.0.1:6801/jsonrpc");
+    }
 }
